@@ -1,0 +1,46 @@
+name: Add Codex PR footer
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: codex-pr-footer-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  footer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Use only the event's PR number. Never check out or execute PR code.
+      - name: Ensure the footer is present
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          gh api "$endpoint" | python3 -c '
+          import json
+          import re
+          import sys
+
+          original = json.load(sys.stdin).get("body") or ""
+          footer = "---\n\nGenerated with Codex"
+          # Normalize duplicate trailing footers while preserving the description.
+          body = original.rstrip()
+          while re.search(r"(?:^|\n)---\r?\n\r?\nGenerated with Codex$", body):
+              body = body.rsplit("Generated with Codex", 1)[0].rstrip()[:-3].rstrip()
+          updated = f"{body}\n\n{footer}" if body else footer
+          if updated != original:
+              print(json.dumps({"body": updated}))
+          ' | {
+            if IFS= read -r payload; then
+              printf '%s\n' "$payload" | gh api --method PATCH "$endpoint" --input - --silent
+            fi
+          }
